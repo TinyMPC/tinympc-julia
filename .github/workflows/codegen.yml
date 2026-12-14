@@ -1,0 +1,31 @@
+name: Generated solver
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: '1.11'
+      - name: Build the Julia wrapper
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target tinympc_jl --parallel 2
+          mkdir -p lib
+          cp build/tinympc_jl.so lib/libtinympc_jl.so
+      - name: Test Julia and standalone C++ solvers
+        run: julia --startup-file=no --project=. tests/runtests.jl
