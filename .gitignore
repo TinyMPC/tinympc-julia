@@ -53,3 +53,4 @@ repo_key
 agent_key*
 # Ignore logs
 *.log
+/out/

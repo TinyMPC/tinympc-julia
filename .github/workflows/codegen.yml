@@ -29,3 +29,10 @@ jobs:
           cp build/tinympc_jl.so lib/libtinympc_jl.so
       - name: Test Julia and standalone C++ solvers
         run: julia --startup-file=no --project=. tests/runtests.jl
+      - name: Check constrained examples
+        env:
+          GKSwstype: "100"
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+          julia --project=. examples/cartpole_example_reference_constrained.jl
+          julia --project=. examples/rocket_landing_constraints.jl

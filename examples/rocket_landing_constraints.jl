@@ -59,7 +59,7 @@ qcu = [3]      # dimensions for input cones
 # Setup solver
 solver = TinyMPCSolver()
 setup(solver, A, B, fdyn, Q, R, 1.0, NSTATES, NINPUTS, NHORIZON,
-      verbose=true, max_iter=100, abs_pri_tol=2e-3, abs_dua_tol=1e-3)
+      max_iter=100, abs_pri_tol=1e-5, abs_dua_tol=1e-5)
 
 # Set bound constraints explicitly, auto-enables flags
 set_bound_constraints(solver, x_min, x_max, u_min, u_max)
@@ -67,89 +67,55 @@ set_bound_constraints(solver, x_min, x_max, u_min, u_max)
 # Set cone constraints (inputs first), auto-enables flags
 set_cone_constraints(solver, Int32.(Acu), Int32.(qcu), cu, Int32.(Acx), Int32.(qcx), cx, verbose=true)
 
-# Initial and goal states
-xinit = [4.0, 2.0, 20.0, -3.0, 2.0, -4.5]
-xgoal = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+# A quadratic descent reaches the ground with zero speed. Pad the endpoint
+# so the last prediction horizon can look past the end of the simulation.
+steps = 200
+dt = A[1, 4]
+remaining = max.(1 .- (0:steps+NHORIZON-1) ./ steps, 0.0)
+start = [4.0, 2.0, 22.0]
+position = start * (remaining .^ 2)'
+velocity = (-2 / (steps * dt)) * start * remaining'
+x_ref = vcat(position, velocity)
+u_ref = (diff(velocity, dims=2) .- fdyn[4:6]) ./ B[4, 1]
 
-# Initial reference trajectory (will be updated each step like C++)
-x_ref = zeros(NSTATES, NHORIZON)
-u_ref = zeros(NINPUTS, NHORIZON-1)
+xinit = x_ref[:, 1]
+xinit[1:2] .+= [0.4, 0.2]  # Start off the reference to exercise feedback.
+xgoal = zeros(NSTATES)
+x_current = copy(xinit)
+traj_matrix = zeros(NSTATES, steps)
+ctrl_matrix = zeros(NINPUTS, steps)
+tol = 1e-5
 
-# Animation setup - Extended for longer simulation
-const NTOTAL = 100  # Match C++
-x_current = xinit * 1.1  # Match C++ (x0 = xinit * 1.1)
-
-# Set initial reference
-for i in 1:NHORIZON
-    x_ref[:, i] = xinit + (xgoal - xinit) * (i-1) / (NTOTAL - 1)  # Use NTOTAL-1 like C++
-end
-u_ref[3, :] .= 10.0  # Hover thrust
-
-set_x_ref(solver, x_ref)
-set_u_ref(solver, u_ref)
-
-# Store trajectory for plotting
-trajectory = []
-controls = []
-constraint_violations = []
-
-println("Starting rocket landing simulation...")
-for k in 1:(NTOTAL - NHORIZON)
-    global x_current  # Declare as global to modify in loop
-    
-    # Calculate tracking error (match C++ exactly: (x0 - Xref.col(1)).norm())
-    tracking_error = norm(x_current - x_ref[:, 2])
-    @printf("tracking error: %.5f\n", tracking_error)
-    
-    # 1. Update measurement (set current state)
+for k in 1:steps
     set_x0(solver, x_current)
-    
-    # 2. Update reference trajectory (match C++ exactly)
-    for i in 1:NHORIZON
-        x_ref[:, i] = xinit + (xgoal - xinit) * (i + k - 2) / (NTOTAL - 1)
-        if i <= NHORIZON - 1
-            u_ref[3, i] = 10.0  # uref stays constant
-        end
-    end
-    
-    set_x_ref(solver, x_ref)
-    set_u_ref(solver, u_ref)
-    
-    # 3. Solve MPC problem
-    status = solve(solver)
-    solution = get_solution(solver)
-    
-    # 4. Simulate forward (apply first control)
-    u_opt = solution.controls[:, 1]
-    x_current = A * x_current + B * u_opt + fdyn
-    
-    # Store data for plotting
-    push!(trajectory, copy(x_current))
-    push!(controls, copy(u_opt))
-    
-    # Check constraint violations
-    altitude_violation = x_current[3] < 0  # Ground constraint
-    thrust_violation = norm(u_opt[1:2]) > 0.25 * abs(u_opt[3])  # Cone constraint
-    push!(constraint_violations, altitude_violation || thrust_violation)
+    set_x_ref(solver, x_ref[:, k:k+NHORIZON-1])
+    set_u_ref(solver, u_ref[:, k:k+NHORIZON-2])
+    solve(solver) == 0 || error("Solver did not converge at step $k")
+    u = get_solution(solver).controls[:, 1]
+    x_current .= A * x_current + B * u + fdyn
+    traj_matrix[:, k] = x_current
+    ctrl_matrix[:, k] = u
+
+    # Check the simulated state and applied control, including both cones.
+    feasible = all(u_min[:, 1] .- tol .<= u .<= u_max[:, 1] .+ tol) &&
+               all(x_min[:, 1] .- tol .<= x_current .<= x_max[:, 1] .+ tol) &&
+               norm(u[1:2]) <= cu[1] * u[3] + tol &&
+               norm(x_current[1:2]) <= cx[1] * x_current[3] + tol &&
+               x_current[3] >= -tol
+    feasible || error("Constraint violation at step $k")
 end
 
-# Convert to matrices for plotting
-traj_matrix = hcat(trajectory...)
-ctrl_matrix = hcat(controls...)
-
-println("\nSimulation completed!")
-@printf("Initial state was: [%.2f, %.2f, %.2f, %.2f, %.2f, %.2f]\n", (xinit * 1.1)...)
-@printf("Final position: [%.2f, %.2f, %.2f]\n", x_current[1:3]...)
-@printf("Final velocity: [%.2f, %.2f, %.2f]\n", x_current[4:6]...)
-@printf("Distance to goal: %.3f m\n", norm(x_current[1:3]))
-@printf("Constraint violations: %d/%d\n", sum(constraint_violations), length(constraint_violations))
+distance = norm(x_current[1:3])
+speed = norm(x_current[4:6])
+@printf("Final distance %.6f m, speed %.6f m/s\n", distance, speed)
+distance <= 1e-3 && speed <= 1e-3 || error("Simulation ended before reaching the goal")
 
 # Plotting
 time_steps = 1:size(traj_matrix, 2)
 
 p1 = plot(traj_matrix[1, :], traj_matrix[2, :], lw=2, label="Trajectory", 
           title="2D Trajectory (X-Y)", xlabel="X (m)", ylabel="Y (m)")
-scatter!(p1, [(xinit * 1.1)[1]], [(xinit * 1.1)[2]], c=:red, ms=8, label="Start")
+scatter!(p1, [xinit[1]], [xinit[2]], c=:red, ms=8, label="Start")
 scatter!(p1, [xgoal[1]], [xgoal[2]], c=:green, ms=8, label="Goal")
 
 p2 = plot(time_steps, traj_matrix[1, :], label="X", lw=1.5, c=:red,
@@ -169,3 +135,4 @@ plot!(p4, time_steps, ctrl_matrix[2, :], label="Thrust Y", lw=1.5, c=:green)
 plot!(p4, time_steps, ctrl_matrix[3, :], label="Thrust Z", lw=1.5, c=:blue)
 
 plot(p1, p2, p3, p4, layout=(2,2), size=(1200, 900))
+savefig(joinpath(mkpath(joinpath(@__DIR__, "out")), "rocket_landing_constraints.png"))
