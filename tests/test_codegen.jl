@@ -53,7 +53,7 @@ using LinearAlgebra
     
     @testset "Code Generation with Sensitivity" begin
         solver = TinyMPCSolver()
-        status = setup(solver, A, B, zeros(4), Q, R, rho, 4, 1, N, verbose=false)
+        status = setup(solver, A, B, zeros(4), Q, R, rho, 4, 1, N, verbose=false, adaptive_rho=true)
         @test status == 0
         
         # Set references
@@ -68,6 +68,11 @@ using LinearAlgebra
         status = codegen_with_sensitivity(solver, out_dir, dK, dP, dC1, dC2, verbose=false)
         @test status == 0
         
+        data = read(joinpath(out_dir, "src", "tiny_data.cpp"), String)
+        @test contains(data, "cache.dKinf_drho =")
+        @test isfile(joinpath(out_dir, "tinympc", "types.hpp"))
+        @test isfile(joinpath(out_dir, "include", "Eigen", "Eigen.h"))
+
         # Check that essential files are created
         essential_files = [
             joinpath("src", "tiny_main.cpp"),

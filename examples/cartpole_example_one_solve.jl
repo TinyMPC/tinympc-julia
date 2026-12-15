@@ -27,6 +27,6 @@ x0 = [0.5, 0.0, 0.0, 0.0]
 set_x0(prob, x0)
 
 # Solve and print results
-solve(prob)
+@assert solve(prob) == 0 "Cartpole solve did not converge"
 solution = get_solution(prob)
 println(solution.controls)

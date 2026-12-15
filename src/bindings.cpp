@@ -332,6 +332,13 @@ extern "C" int codegen_with_sensitivity(const char* output_dir,
 
 
 
+// Keep the existing update_settings ABI for callers using the original signature.
+extern "C" int set_adaptive_rho_recache(int enabled) {
+    if (!g_solver || !g_solver->settings) return -1;
+    g_solver->settings->adaptive_rho_recache = enabled;
+    return 0;
+}
+
 // Enhanced update_settings with all parameters
 extern "C" int update_settings(double abs_pri_tol, double abs_dua_tol,
                                 int max_iter, int check_termination,

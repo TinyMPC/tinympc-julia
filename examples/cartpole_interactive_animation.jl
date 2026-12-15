@@ -78,7 +78,7 @@ function main()
         
         # MPC solve
         set_x0(solver, x)
-        solve(solver, verbose=false)
+        @assert solve(solver, verbose=false) == 0 "Cartpole solve did not converge at step $k"
         u = get_solution(solver).controls[1]
         
         # Store data and update state
@@ -134,7 +134,7 @@ function main()
     # === CREATE ANIMATION ===
     println("Creating beautiful swing-up animation...")
     create_animation(states, controls)
-    println("Swing-up animation complete! Check cartpole.gif")
+    println("Swing-up animation complete!")
 end
 
 function create_animation(states, controls)
@@ -264,8 +264,9 @@ function create_animation(states, controls)
     # Save with dynamic duration
     duration = N * 0.04
     println(@sprintf("Saving swing-up animation (%.1f seconds)...", duration))
-    gif(anim, joinpath(@__DIR__, "cartpole.gif"), fps=25)
-    println(@sprintf("Animation saved to cartpole.gif (%d frames, %.1f seconds)", N, duration))
+    output = joinpath(mkpath(joinpath(@__DIR__, "out")), "cartpole.gif")
+    gif(anim, output, fps=25)
+    @printf("Animation saved to %s (%d frames, %.1f seconds)\n", output, N, duration)
 end
 
 # Run the animation

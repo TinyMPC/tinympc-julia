@@ -29,7 +29,7 @@ function main()
 
     Nsim = 150; xs = zeros(4, Nsim); us = zeros(Nsim)
     for k in 1:Nsim
-        solve(solver)
+        @assert solve(solver) == 0 "Cartpole solve did not converge at step $k"
         sol = get_solution(solver)
         u = sol.controls[1]
         x = vec(A * x + B * u)
@@ -44,6 +44,7 @@ function main()
     # Visualize results
     plot(xs', layout=(2,1), label=["x" "θ" "ẋ" "θ̇"], title="States with constraints")
     plot!(us, subplot=2, label="u", title="Control (bounded ±5 N)")
+    savefig(joinpath(mkpath(joinpath(@__DIR__, "out")), "cartpole_example_reference_constrained.png"))
 end
 
 main()

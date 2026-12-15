@@ -57,8 +57,8 @@ function setup(solver::TinyMPCSolver, A::Matrix{Float64}, B::Matrix{Float64}, f:
                verbose::Bool=false, abs_pri_tol::Float64=1e-3, abs_dua_tol::Float64=1e-3,
                max_iter::Int=100, check_termination::Bool=true,
                adaptive_rho::Bool=false,
-               adaptive_rho_min::Float64=0.1, adaptive_rho_max::Float64=10.0,
-               adaptive_rho_clipping::Bool=true)
+               adaptive_rho_min::Float64=0.0, adaptive_rho_max::Float64=0.0,
+               adaptive_rho_clipping::Bool=true, adaptive_rho_recache::Bool=false)
     
     _ensure_loaded()
     
@@ -101,6 +101,7 @@ function setup(solver::TinyMPCSolver, A::Matrix{Float64}, B::Matrix{Float64}, f:
                        adaptive_rho_min=adaptive_rho_min,
                        adaptive_rho_max=adaptive_rho_max,
                        adaptive_rho_enable_clipping=adaptive_rho_clipping,
+                       adaptive_rho_recache=adaptive_rho_recache,
                        verbose=verbose)
         
         verbose && @printf("TinyMPC solver setup successful (nx=%d, nu=%d, N=%d)\n", nx, nu, N)
@@ -190,9 +191,10 @@ function update_settings(solver::TinyMPCSolver;
                         en_state_linear::Bool=false,
                         en_input_linear::Bool=false,
                         adaptive_rho::Bool=false,
-                        adaptive_rho_min::Float64=0.1,
-                        adaptive_rho_max::Float64=10.0,
+                        adaptive_rho_min::Float64=0.0,
+                        adaptive_rho_max::Float64=0.0,
                         adaptive_rho_enable_clipping::Bool=true,
+                        adaptive_rho_recache::Bool=false,
                         verbose::Bool=false)
     _ensure_loaded()
     
@@ -207,6 +209,8 @@ function update_settings(solver::TinyMPCSolver;
                    adaptive_rho_enable_clipping ? 1 : 0, verbose ? 1 : 0)
     
     status != 0 && error("Failed to update settings")
+    status = ccall((:set_adaptive_rho_recache, _lib_path()), Int32, (Int32,), adaptive_rho_recache)
+    status != 0 && error("Failed to set the adaptive rho cache mode")
     return status
 end
 
@@ -359,6 +363,7 @@ function codegen(solver::TinyMPCSolver, output_dir::String; verbose::Bool=false)
     solver.is_setup[] || error("Solver not setup")
     _ensure_loaded()
     
+    mkpath(output_dir)
     status = ccall((:codegen, _lib_path()), Int32, (Cstring, Int32), output_dir, verbose ? 1 : 0)
     status != 0 && error("Code generation failed")
     copy_build_artifacts(output_dir)
@@ -382,6 +387,7 @@ function codegen_with_sensitivity(solver::TinyMPCSolver, output_dir::String,
     
     # Pass sensitivity matrices directly to C++ function
     # The C++ core will check if adaptive_rho is enabled and store matrices accordingly
+    mkpath(output_dir)
     status = ccall((:codegen_with_sensitivity, _lib_path()), Int32,
                    (Cstring, Ptr{Float64}, Int32, Int32, Ptr{Float64}, Int32, Int32,
                     Ptr{Float64}, Int32, Int32, Ptr{Float64}, Int32, Int32, Int32),
@@ -394,34 +400,28 @@ function codegen_with_sensitivity(solver::TinyMPCSolver, output_dir::String,
     return status
 end
 
-# Copy build artifacts
+# tiny_codegen already wrote tinympc/tiny_data.hpp. Merge individual runtime
+# files into that directory and refresh them when regenerating a project.
 function copy_build_artifacts(output_dir::String)
-    try
-        # Get the path to codegen_src directory (same level as TinyMPC.jl)
-        module_dir = dirname(@__FILE__)
-        codegen_src_path = joinpath(module_dir, "codegen_src")
-        
-        if isdir(codegen_src_path)
-            # Copy all contents from codegen_src to output directory
-            # This copies the directory contents, not the directory itself
-            for item in readdir(codegen_src_path)
-                src_item = joinpath(codegen_src_path, item)
-                dst_item = joinpath(output_dir, item)
-                if !ispath(dst_item)  # Only copy if destination doesn't exist
-                    cp(src_item, dst_item; force=false, follow_symlinks=true)
-                end
-            end
-            @printf("Copied all contents from codegen_src to output directory\n")
+    core = joinpath(dirname(@__DIR__), "tinympc", "TinyMPC")
+    src = joinpath(core, "src", "tinympc")
+    eigen = joinpath(core, "include", "Eigen")
+    runtime = joinpath(output_dir, "tinympc")
+    for name in readdir(src)
+        if endswith(name, ".hpp") || name in ("admm.cpp", "tiny_api.cpp", "rho_benchmark.cpp")
+            cp(joinpath(src, name), joinpath(runtime, name); force=true)
         end
-        
-        # Create build directory if it doesn't exist
-        build_path = joinpath(output_dir, "build")
-        if !isdir(build_path)
-            mkdir(build_path)
-        end
-    catch e
-        @warn "Error copying build artifacts: $(e)"
     end
+    for (root, _, files) in walkdir(eigen)
+        dest = joinpath(output_dir, "include", "Eigen", relpath(root, eigen))
+        mkpath(dest)
+        for name in files
+            cp(joinpath(root, name), joinpath(dest, name); force=true)
+        end
+    end
+    cp(joinpath(@__DIR__, "codegen_src", "CMakeLists.txt"),
+       joinpath(output_dir, "CMakeLists.txt"); force=true)
+    mkpath(joinpath(output_dir, "build"))
 end
 
 # Cleanup function
