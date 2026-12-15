@@ -57,8 +57,8 @@ function setup(solver::TinyMPCSolver, A::Matrix{Float64}, B::Matrix{Float64}, f:
                verbose::Bool=false, abs_pri_tol::Float64=1e-3, abs_dua_tol::Float64=1e-3,
                max_iter::Int=100, check_termination::Bool=true,
                adaptive_rho::Bool=false,
-               adaptive_rho_min::Float64=0.1, adaptive_rho_max::Float64=10.0,
-               adaptive_rho_clipping::Bool=true)
+               adaptive_rho_min::Float64=0.0, adaptive_rho_max::Float64=0.0,
+               adaptive_rho_clipping::Bool=true, adaptive_rho_recache::Bool=false)
     
     _ensure_loaded()
     
@@ -101,6 +101,7 @@ function setup(solver::TinyMPCSolver, A::Matrix{Float64}, B::Matrix{Float64}, f:
                        adaptive_rho_min=adaptive_rho_min,
                        adaptive_rho_max=adaptive_rho_max,
                        adaptive_rho_enable_clipping=adaptive_rho_clipping,
+                       adaptive_rho_recache=adaptive_rho_recache,
                        verbose=verbose)
         
         verbose && @printf("TinyMPC solver setup successful (nx=%d, nu=%d, N=%d)\n", nx, nu, N)
@@ -190,9 +191,10 @@ function update_settings(solver::TinyMPCSolver;
                         en_state_linear::Bool=false,
                         en_input_linear::Bool=false,
                         adaptive_rho::Bool=false,
-                        adaptive_rho_min::Float64=0.1,
-                        adaptive_rho_max::Float64=10.0,
+                        adaptive_rho_min::Float64=0.0,
+                        adaptive_rho_max::Float64=0.0,
                         adaptive_rho_enable_clipping::Bool=true,
+                        adaptive_rho_recache::Bool=false,
                         verbose::Bool=false)
     _ensure_loaded()
     
@@ -207,6 +209,8 @@ function update_settings(solver::TinyMPCSolver;
                    adaptive_rho_enable_clipping ? 1 : 0, verbose ? 1 : 0)
     
     status != 0 && error("Failed to update settings")
+    status = ccall((:set_adaptive_rho_recache, _lib_path()), Int32, (Int32,), adaptive_rho_recache)
+    status != 0 && error("Failed to set the adaptive rho cache mode")
     return status
 end
 

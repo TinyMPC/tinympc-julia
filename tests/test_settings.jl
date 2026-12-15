@@ -63,18 +63,32 @@ using LinearAlgebra
         @test status == 0
     end
     
-    @testset "Adaptive Rho Settings" begin
-        solver = TinyMPCSolver()
-        status = setup(solver, A, B, zeros(4), Q, R, 1.0, 4, 1, N, 
-                       adaptive_rho=true, adaptive_rho_min=0.5, adaptive_rho_max=5.0,
-                       verbose=false)
-        @test status == 0
-
-        # Adaptive-rho solve currently requires sensitivity data to be generated
-        # through the codegen path. This test only covers the settings binding.
-        @test solver.is_setup[]
+    @testset "Adaptive rho with automatic sensitivities" begin
+        for recache in (false, true)
+            solver = TinyMPCSolver()
+            n = 16
+            @test setup(solver, [1.0 0.1; 0.0 1.0], reshape([0.005, 0.1], 2, 1),
+                        zeros(2), diagm([10.0, 1.0]), fill(0.2, 1, 1), 1.0, 2, 1, n;
+                        adaptive_rho=true, adaptive_rho_recache=recache,
+                        max_iter=500, abs_pri_tol=1e-6, abs_dua_tol=1e-6) == 0
+            set_bound_constraints(solver, fill(-Inf, 2, n), fill(Inf, 2, n),
+                                  fill(-0.75, 1, n-1), fill(0.75, 1, n-1))
+            set_x0(solver, [0.2, -0.05])
+            set_x_ref(solver, repeat([0.4, 0.0], 1, n))
+            set_u_ref(solver, zeros(1, n-1))
+            @test solve(solver) == 0
+            @test get_solution(solver).controls[1] ≈ 0.75 atol=1e-5
+            mktempdir() do out
+                @test codegen(solver, out) == 0
+                data = read(joinpath(out, "src", "tiny_data.cpp"), String)
+                @test occursin("settings.adaptive_rho = 1;", data)
+                @test occursin("settings.adaptive_rho_recache = $(Int(recache));", data)
+                @test occursin("settings.adaptive_rho_min = (tinytype)0;", data)
+                @test occursin("settings.adaptive_rho_max = (tinytype)0;", data)
+            end
+        end
     end
-    
+
     @testset "Max Iterations Setting" begin
         solver = TinyMPCSolver()
         status = setup(solver, A, B, zeros(4), Q, R, 1.0, 4, 1, N, 
