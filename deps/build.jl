@@ -30,13 +30,16 @@ try
         mkdir(build_dir)
     end
 
-    # 2. Run CMake and Make from the build directory
-    println("Configuring with CMake...")
-    run_cmd(`cmake ..`, build_dir)
-    
-    println("Building with make...")
-    run_cmd(`make -j$(Sys.CPU_THREADS)`, build_dir)
-    
+    # Use the running Julia installation, including on multi-version systems.
+    julia_exe = joinpath(Sys.BINDIR, Base.julia_exename())
+    args = ["-DJULIA_EXECUTABLE=$julia_exe", "-DCMAKE_BUILD_TYPE=Release"]
+    if Sys.isapple()
+        arch = Sys.ARCH == :aarch64 ? "arm64" : "x86_64"
+        push!(args, "-DCMAKE_OSX_ARCHITECTURES=$arch")
+    end
+    run_cmd(`cmake -S $package_root -B $build_dir $args`)
+    run_cmd(`cmake --build $build_dir --target tinympc_jl --config Release --parallel 2`)
+
     # 3. Create lib directory if it doesn't exist
     if !isdir(lib_dir)
         println("Creating lib directory...")
